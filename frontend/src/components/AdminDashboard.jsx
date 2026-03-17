@@ -466,7 +466,7 @@ const SessionsTab = ({ fetchWithAuth }) => {
     try {
       const response = await fetchWithAuth('/sessions/all');
       const data = await response.json();
-      setSessions(data.sessions);
+      setSessions(data?.sessions || []);
     } catch (error) {
       console.error('Error fetching sessions:', error);
     } finally {
@@ -781,7 +781,7 @@ const GalasTab = ({ fetchWithAuth }) => {
     try {
       const response = await fetchWithAuth('/galas/all');
       const data = await response.json();
-      setGalas(data.galas);
+      setGalas(data?.galas || []);
     } catch (error) {
       console.error('Error fetching galas:', error);
     } finally {
@@ -1168,7 +1168,7 @@ const ProductsTab = ({ fetchWithAuth }) => {
     try {
       const response = await fetchWithAuth('/products/all');
       const data = await response.json();
-      setProducts(data.products);
+      setProducts(data?.products || []);
     } catch (error) {
       console.error('Error fetching products:', error);
     } finally {
@@ -1380,9 +1380,9 @@ const DashboardStats = ({ fetchWithAuth }) => {
         ]);
 
         setStats({
-          sessions: sessions.sessions.length,
-          galas: galas.galas.length,
-          products: products.products.length,
+          sessions: sessions?.sessions?.length || 0,
+          galas: galas?.galas?.length || 0,
+          products: products?.products?.length || 0,
         });
       } catch (error) {
         console.error('Error fetching stats:', error);
