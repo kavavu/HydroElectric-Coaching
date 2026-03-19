@@ -26,12 +26,15 @@ load_dotenv()
 # Initialize Flask app
 app = Flask(__name__)
 
-# Configuration
-app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
+# Configuration - Use consistent secret keys
+app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'hydroelite-secret-key-2024')
 app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///hydroelite.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['JWT_SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
+# JWT must use the same secret as Flask for consistency
+app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY') or os.getenv('FLASK_SECRET_KEY') or 'hydroelite-secret-key-2024'
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=24)
+
+print(f"[Config] JWT_SECRET_KEY set: {app.config['JWT_SECRET_KEY'][:20]}...")
 
 # Initialize extensions
 db = SQLAlchemy(app)
@@ -282,9 +285,9 @@ def login():
     admin.last_login = datetime.utcnow()
     db.session.commit()
     
-    # Create access token
+    # Create access token - identity must be a string
     access_token = create_access_token(
-        identity=admin.id,
+        identity=str(admin.id),
         additional_claims={'username': admin.username}
     )
     
@@ -298,7 +301,7 @@ def login():
 @jwt_required()
 def get_current_admin():
     """Get current authenticated admin."""
-    admin_id = get_jwt_identity()
+    admin_id = int(get_jwt_identity())
     admin = Admin.query.get(admin_id)
     
     if not admin:
@@ -311,7 +314,7 @@ def get_current_admin():
 @jwt_required()
 def change_password():
     """Change admin password."""
-    admin_id = get_jwt_identity()
+    admin_id = int(get_jwt_identity())
     admin = Admin.query.get(admin_id)
     
     if not admin:
@@ -856,6 +859,30 @@ def health_check():
         'database': 'connected' if db.session.execute(db.text('SELECT 1')) else 'disconnected'
     }), 200
 
+
+# ============================================
+# JWT ERROR HANDLERS
+# ============================================
+
+@jwt.expired_token_loader
+def expired_token_callback(jwt_header, jwt_payload):
+    return jsonify({'error': 'Token has expired', 'code': 'token_expired'}), 401
+
+@jwt.invalid_token_loader
+def invalid_token_callback(error):
+    print(f'[JWT] Invalid token error: {error}')
+    return jsonify({'error': 'Invalid token', 'code': 'invalid_token', 'details': str(error)}), 422
+
+@app.route('/api/auth/verify', methods=['GET'])
+@jwt_required()
+def verify_token():
+    """Verify if the current token is valid."""
+    current_user = get_jwt_identity()
+    return jsonify({'valid': True, 'user': current_user}), 200
+
+@jwt.unauthorized_loader
+def missing_token_callback(error):
+    return jsonify({'error': 'Authorization token required', 'code': 'authorization_required', 'details': str(error)}), 401
 
 # ============================================
 # ERROR HANDLERS

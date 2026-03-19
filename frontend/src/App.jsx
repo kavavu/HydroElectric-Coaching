@@ -22,17 +22,11 @@ const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
 /**
  * Admin Route Guard Component
- * In production, this would verify JWT token validity
+ * The AdminDashboard handles its own login state internally
  */
 const AdminRoute = ({ children }) => {
-  const token = localStorage.getItem('hydroelite_token');
-  
-  if (!token) {
-    return <Navigate to="/admin/login" replace />;
-  }
-  
-  // Token exists - render admin content
-  // The AdminDashboard component will handle token validation
+  // AdminDashboard has built-in authentication handling
+  // It will show login form when not authenticated
   return children;
 };
 

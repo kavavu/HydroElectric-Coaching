@@ -22,12 +22,15 @@ const API_BASE_URL = 'http://localhost:5000/api';
 // ============================================
 
 const useAuth = () => {
-  const [token, setToken] = useState(localStorage.getItem('adminToken'));
+  const [token, setToken] = useState(localStorage.getItem('hydroelite_token'));
   const [admin, setAdmin] = useState(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(!!token);
+  // If token exists in storage, assume authenticated - actual validation happens on API calls
+  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('hydroelite_token'));
+  const [isLoading, setIsLoading] = useState(false);
 
   const login = async (username, password) => {
     try {
+      console.log('[Login] Attempting login...');
       const response = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -35,32 +38,44 @@ const useAuth = () => {
       });
 
       const data = await response.json();
+      console.log('[Login] Response:', response.status, data);
 
       if (response.ok) {
-        localStorage.setItem('adminToken', data.access_token);
+        console.log('[Login] Success, saving token');
+        localStorage.setItem('hydroelite_token', data.access_token);
         setToken(data.access_token);
         setAdmin(data.admin);
         setIsAuthenticated(true);
+        console.log('[Login] State updated, isAuthenticated=true');
         return { success: true };
       } else {
         return { success: false, error: data.error || 'Login failed' };
       }
     } catch (error) {
+      console.error('[Login] Error:', error);
       return { success: false, error: 'Network error. Please try again.' };
     }
   };
 
   const logout = () => {
-    localStorage.removeItem('adminToken');
+    localStorage.removeItem('hydroelite_token');
     setToken(null);
     setAdmin(null);
     setIsAuthenticated(false);
   };
 
   const fetchWithAuth = async (endpoint, options = {}) => {
+    // Always read fresh token from localStorage
+    const currentToken = localStorage.getItem('hydroelite_token');
+    
+    if (!currentToken) {
+      console.error('[API] No token available');
+      throw new Error('No authentication token. Please login again.');
+    }
+
     const headers = {
       ...options.headers,
-      'Authorization': `Bearer ${token}`,
+      'Authorization': `Bearer ${currentToken}`,
     };
 
     // Don't set Content-Type for FormData (browser sets it with boundary)
@@ -68,20 +83,26 @@ const useAuth = () => {
       headers['Content-Type'] = 'application/json';
     }
 
+    console.log(`[API] ${options.method || 'GET'} ${endpoint}`, { hasToken: !!currentToken, tokenPreview: currentToken.substring(0, 20) + '...' });
+
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
       headers,
     });
 
-    if (response.status === 401) {
+    console.log(`[API] Response:`, response.status);
+
+    // Logout on 401 or 422 (invalid token)
+    if (response.status === 401 || response.status === 422) {
+      console.error('[API] Auth failed:', response.status);
       logout();
-      throw new Error('Session expired. Please login again.');
+      throw new Error('Session expired or invalid. Please login again.');
     }
 
     return response;
   };
 
-  return { token, admin, isAuthenticated, login, logout, fetchWithAuth };
+  return { token, admin, isAuthenticated, isLoading, login, logout, fetchWithAuth };
 };
 
 // ============================================
@@ -125,7 +146,8 @@ const Input = ({ label, type = 'text', value, onChange, placeholder, required = 
       onChange={onChange}
       placeholder={placeholder}
       required={required}
-      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all"
+      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all"
+      style={{ color: '#1e293b' }}
       {...props}
     />
   </div>
@@ -144,7 +166,8 @@ const TextArea = ({ label, value, onChange, placeholder, required = false, rows 
       placeholder={placeholder}
       required={required}
       rows={rows}
-      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all resize-none"
+      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all resize-none"
+      style={{ color: '#1e293b' }}
     />
   </div>
 );
@@ -160,7 +183,8 @@ const Select = ({ label, value, onChange, options, required = false, className =
       value={value}
       onChange={onChange}
       required={required}
-      className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all bg-white"
+      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition-all"
+      style={{ color: '#1e293b' }}
     >
       {options.map((opt) => (
         <option key={opt.value} value={opt.value}>
@@ -188,20 +212,39 @@ const Modal = ({ isOpen, onClose, title, children, size = 'md' }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
-      <div className="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
-        <div className="fixed inset-0 transition-opacity bg-slate-900/50 backdrop-blur-sm" onClick={onClose} />
-        <span className="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        <div className={`inline-block w-full ${sizes[size]} my-8 text-left align-middle transition-all transform bg-white rounded-2xl shadow-xl`}>
-          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+    <div className="fixed inset-0 z-[100] overflow-y-auto" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}>
+      {/* Backdrop */}
+      <div 
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" 
+        style={{ zIndex: 100 }}
+        onClick={onClose} 
+      />
+      
+      {/* Modal Container */}
+      <div className="flex min-h-screen items-center justify-center p-4">
+        {/* Modal Content */}
+        <div 
+          className={`relative w-full ${sizes[size]} bg-white rounded-2xl shadow-2xl overflow-hidden`}
+          style={{ zIndex: 101 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white">
             <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
-            <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors">
+            <button 
+              onClick={onClose} 
+              className="text-slate-400 hover:text-slate-600 transition-colors p-1 rounded-lg hover:bg-slate-100"
+            >
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
           </div>
-          <div className="px-6 py-4">{children}</div>
+          
+          {/* Body */}
+          <div className="px-6 py-4 bg-white max-h-[70vh] overflow-y-auto">
+            {children}
+          </div>
         </div>
       </div>
     </div>
@@ -328,6 +371,20 @@ const LoginForm = ({ onLogin }) => {
               {isLoading ? 'Signing in...' : 'Sign In'}
             </Button>
           </form>
+          
+          {/* Debug: Show stored token */}
+          <div className="mt-4 p-3 bg-slate-100 rounded text-xs">
+            <p className="font-medium text-slate-600">Debug Info:</p>
+            <p className="text-slate-500 break-all">
+              Token: {localStorage.getItem('hydroelite_token') ? localStorage.getItem('hydroelite_token').substring(0, 30) + '...' : 'None'}
+            </p>
+            <button 
+              onClick={() => { localStorage.clear(); window.location.reload(); }}
+              className="mt-2 text-red-500 hover:text-red-700 underline"
+            >
+              Clear Token & Reload
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -339,6 +396,8 @@ const LoginForm = ({ onLogin }) => {
 // ============================================
 
 const SessionForm = ({ session, onSubmit, onCancel }) => {
+  const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  
   const [formData, setFormData] = useState({
     name: session?.name || '',
     level: session?.level || 'Beginner',
@@ -346,17 +405,65 @@ const SessionForm = ({ session, onSubmit, onCancel }) => {
     price: session?.price || '',
     duration_minutes: session?.duration_minutes || 60,
     max_participants: session?.max_participants || 10,
-    schedule: session?.schedule || '',
+    selectedDays: session?.schedule ? parseScheduleDays(session.schedule) : [],
+    startTime: session?.schedule ? parseScheduleTime(session.schedule, 'start') : '08:00',
+    endTime: session?.schedule ? parseScheduleTime(session.schedule, 'end') : '09:00',
     is_active: session?.is_active ?? true,
   });
 
+  // Parse days from schedule string like "Mon, Wed, Fri 6:00 AM - 7:30 AM"
+  function parseScheduleDays(schedule) {
+    if (!schedule) return [];
+    const dayMap = {
+      'mon': 'Monday', 'tue': 'Tuesday', 'wed': 'Wednesday', 'thu': 'Thursday',
+      'fri': 'Friday', 'sat': 'Saturday', 'sun': 'Sunday'
+    };
+    const parts = schedule.split(' ');
+    const days = [];
+    for (const part of parts) {
+      const clean = part.toLowerCase().replace(/[^a-z]/g, '');
+      if (dayMap[clean]) days.push(dayMap[clean]);
+    }
+    return days;
+  }
+
+  // Parse time from schedule string
+  function parseScheduleTime(schedule, which) {
+    if (!schedule) return which === 'start' ? '08:00' : '09:00';
+    const match = schedule.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/gi);
+    if (!match || match.length < 2) return which === 'start' ? '08:00' : '09:00';
+    const time = which === 'start' ? match[0] : match[1];
+    // Convert to 24h format
+    const [_, h, m, period] = time.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    let hour = parseInt(h);
+    if (period.toUpperCase() === 'PM' && hour !== 12) hour += 12;
+    if (period.toUpperCase() === 'AM' && hour === 12) hour = 0;
+    return `${hour.toString().padStart(2, '0')}:${m}`;
+  }
+
   const handleSubmit = (e) => {
     e.preventDefault();
+    
+    // Build schedule string from selected days and times
+    const daysAbbr = formData.selectedDays.map(d => d.slice(0, 3)).join(', ');
+    const formatTime = (time) => {
+      const [h, m] = time.split(':');
+      const hour = parseInt(h);
+      const period = hour >= 12 ? 'PM' : 'AM';
+      const displayHour = hour > 12 ? hour - 12 : (hour === 0 ? 12 : hour);
+      return `${displayHour}:${m} ${period}`;
+    };
+    const scheduleText = `${daysAbbr} ${formatTime(formData.startTime)} - ${formatTime(formData.endTime)}`;
+    
     onSubmit({
-      ...formData,
+      name: formData.name,
+      level: formData.level,
+      description: formData.description,
       price: parseFloat(formData.price),
       duration_minutes: parseInt(formData.duration_minutes),
       max_participants: parseInt(formData.max_participants),
+      schedule: scheduleText,
+      is_active: formData.is_active,
     });
   };
 
@@ -367,6 +474,15 @@ const SessionForm = ({ session, onSubmit, onCancel }) => {
     { value: 'Elite', label: 'Elite' },
     { value: 'Adult Learn to Swim', label: 'Adult Learn to Swim' },
   ];
+
+  const toggleDay = (day) => {
+    setFormData(prev => ({
+      ...prev,
+      selectedDays: prev.selectedDays.includes(day)
+        ? prev.selectedDays.filter(d => d !== day)
+        : [...prev.selectedDays, day]
+    }));
+  };
 
   return (
     <form onSubmit={handleSubmit}>
@@ -414,13 +530,48 @@ const SessionForm = ({ session, onSubmit, onCancel }) => {
           required
         />
 
-        <Input
-          label="Schedule"
-          value={formData.schedule}
-          onChange={(e) => setFormData({ ...formData, schedule: e.target.value })}
-          placeholder="e.g., Mon, Wed, Fri 6:00 AM - 7:30 AM"
-          required
-        />
+        <div className="md:col-span-2">
+          <label className="block text-sm font-medium text-slate-700 mb-2">Schedule Days</label>
+          <div className="flex flex-wrap gap-2 mb-3">
+            {daysOfWeek.map(day => (
+              <button
+                key={day}
+                type="button"
+                onClick={() => toggleDay(day)}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  formData.selectedDays.includes(day)
+                    ? 'bg-cyan-500 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {day.slice(0, 3)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="md:col-span-2 grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Start Time</label>
+            <input
+              type="time"
+              value={formData.startTime}
+              onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">End Time</label>
+            <input
+              type="time"
+              value={formData.endTime}
+              onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              required
+            />
+          </div>
+        </div>
       </div>
 
       <TextArea
@@ -480,20 +631,24 @@ const SessionsTab = ({ fetchWithAuth }) => {
 
   const handleCreate = async (formData) => {
     try {
+      console.log('[Create Session] Sending:', formData);
       const response = await fetchWithAuth('/sessions', {
         method: 'POST',
         body: JSON.stringify(formData),
       });
 
+      const data = await response.json();
+      console.log('[Create Session] Response:', response.status, data);
+
       if (response.ok) {
         setIsModalOpen(false);
         fetchSessions();
       } else {
-        const error = await response.json();
-        alert(error.error || 'Failed to create session');
+        alert(data.error || data.details || `Failed to create session (${response.status})`);
       }
     } catch (error) {
-      alert('Network error. Please try again.');
+      console.error('[Create Session] Error:', error);
+      alert('Network error: ' + error.message);
     }
   };
 
@@ -659,11 +814,25 @@ const SessionsTab = ({ fetchWithAuth }) => {
 // ============================================
 
 const GalaForm = ({ gala, onSubmit, onCancel }) => {
+  // Parse existing time if editing
+  const parseExistingTime = (timeStr, type) => {
+    if (!timeStr) return type === 'start' ? '08:00' : '17:00';
+    const match = timeStr.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/gi);
+    if (!match || match.length < 2) return type === 'start' ? '08:00' : '17:00';
+    const time = match[type === 'start' ? 0 : 1];
+    const [_, h, m, period] = time.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    let hour = parseInt(h);
+    if (period.toUpperCase() === 'PM' && hour !== 12) hour += 12;
+    if (period.toUpperCase() === 'AM' && hour === 12) hour = 0;
+    return `${hour.toString().padStart(2, '0')}:${m}`;
+  };
+
   const [formData, setFormData] = useState({
     name: gala?.name || '',
     description: gala?.description || '',
     date: gala?.date || '',
-    time: gala?.time || '',
+    startTime: gala?.time ? parseExistingTime(gala.time, 'start') : '08:00',
+    endTime: gala?.time ? parseExistingTime(gala.time, 'end') : '17:00',
     venue: gala?.venue || '',
     google_maps_link: gala?.google_maps_link || '',
     entry_fee: gala?.entry_fee || 0,
@@ -673,9 +842,28 @@ const GalaForm = ({ gala, onSubmit, onCancel }) => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    
+    // Format time as "8:00 AM - 5:00 PM"
+    const formatTime = (time) => {
+      const [h, m] = time.split(':');
+      const hour = parseInt(h);
+      const period = hour >= 12 ? 'PM' : 'AM';
+      const displayHour = hour > 12 ? hour - 12 : (hour === 0 ? 12 : hour);
+      return `${displayHour}:${m} ${period}`;
+    };
+    
+    const timeString = `${formatTime(formData.startTime)} - ${formatTime(formData.endTime)}`;
+    
     onSubmit({
-      ...formData,
+      name: formData.name,
+      description: formData.description,
+      date: formData.date,
+      time: timeString,
+      venue: formData.venue,
+      google_maps_link: formData.google_maps_link,
       entry_fee: parseFloat(formData.entry_fee) || 0,
+      registration_deadline: formData.registration_deadline,
+      is_active: formData.is_active,
     });
   };
 
@@ -706,12 +894,26 @@ const GalaForm = ({ gala, onSubmit, onCancel }) => {
           required
         />
 
-        <Input
-          label="Time"
-          value={formData.time}
-          onChange={(e) => setFormData({ ...formData, time: e.target.value })}
-          placeholder="e.g., 8:00 AM - 5:00 PM"
-        />
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Start Time</label>
+            <input
+              type="time"
+              value={formData.startTime}
+              onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">End Time</label>
+            <input
+              type="time"
+              value={formData.endTime}
+              onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            />
+          </div>
+        </div>
 
         <Input
           label="Entry Fee (KES)"
@@ -795,20 +997,24 @@ const GalasTab = ({ fetchWithAuth }) => {
 
   const handleCreate = async (formData) => {
     try {
+      console.log('[Create Gala] Sending:', formData);
       const response = await fetchWithAuth('/galas', {
         method: 'POST',
         body: JSON.stringify(formData),
       });
 
+      const data = await response.json();
+      console.log('[Create Gala] Response:', response.status, data);
+
       if (response.ok) {
         setIsModalOpen(false);
         fetchGalas();
       } else {
-        const error = await response.json();
-        alert(error.error || 'Failed to create gala');
+        alert(data.error || data.details || `Failed to create gala (${response.status})`);
       }
     } catch (error) {
-      alert('Network error. Please try again.');
+      console.error('[Create Gala] Error:', error);
+      alert('Network error: ' + error.message);
     }
   };
 
@@ -1182,20 +1388,24 @@ const ProductsTab = ({ fetchWithAuth }) => {
 
   const handleCreate = async (formData) => {
     try {
+      console.log('[Create Product] Sending...');
       const response = await fetchWithAuth('/products', {
         method: 'POST',
         body: formData,
       });
 
+      const data = await response.json();
+      console.log('[Create Product] Response:', response.status, data);
+
       if (response.ok) {
         setIsModalOpen(false);
         fetchProducts();
       } else {
-        const error = await response.json();
-        alert(error.error || 'Failed to create product');
+        alert(data.error || data.details || `Failed to create product (${response.status})`);
       }
     } catch (error) {
-      alert('Network error. Please try again.');
+      console.error('[Create Product] Error:', error);
+      alert('Network error: ' + error.message);
     }
   };
 
@@ -1470,7 +1680,7 @@ const DashboardStats = ({ fetchWithAuth }) => {
 // ============================================
 
 const AdminDashboard = () => {
-  const { isAuthenticated, login, logout, fetchWithAuth, admin } = useAuth();
+  const { isAuthenticated, isLoading, login, logout, fetchWithAuth, admin } = useAuth();
   const [activeTab, setActiveTab] = useState('dashboard');
 
   const tabs = [
@@ -1512,6 +1722,18 @@ const AdminDashboard = () => {
       ),
     },
   ];
+
+  // Show loading while validating token - prevents dashboard flash
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="text-center">
+          <div className="w-12 h-12 border-4 border-cyan-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-slate-600">Checking authentication...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <LoginForm onLogin={login} />;
